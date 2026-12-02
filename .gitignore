@@ -1,0 +1,37 @@
+# Gradle / build output
+.gradle/
+build/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Machine-specific config (contains local paths)
+local.properties
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Built apps — publish them as GitHub Releases, not in git
+*.apk
+*.aab
+output-metadata.json
+
+# Signing keys and credentials — never commit
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+google-services.json
+.env
+.env.*
+
+# Logs and OS clutter
+*.log
+.DS_Store
+Thumbs.db
+
+# Local AI-assistant settings
+.claude/

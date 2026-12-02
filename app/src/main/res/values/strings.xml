@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Teleprompter</string>
+    <string name="clicker_service_label">Teleprompter clicker</string>
+    <string name="clicker_service_description">Lets your Bluetooth clicker or camera remote control the teleprompter strip. It only listens to button presses from Bluetooth devices while the strip is on screen. Your phone\'s own buttons work as normal. It never reads what is on your screen.</string>
+</resources>
