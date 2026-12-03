@@ -30,18 +30,5 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Teleprompter text shown as a floating overlay above the camera app while recording" />
         </service>
-
-        <service
-            android:name=".ClickerService"
-            android:exported="true"
-            android:label="@string/clicker_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/clicker_service" />
-        </service>
     </application>
 </manifest>

@@ -19,13 +19,12 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
@@ -63,8 +62,18 @@ class MainActivity : Activity() {
         permCard.visibility = if (canOverlay) View.GONE else View.VISIBLE
         if (pendingStart && canOverlay) { pendingStart = false; startPrompter() }
         refreshStartButton()
-        refreshClicker()
-        ClickerService.lastKeyListener = { desc -> runOnUiThread { showLastKey(desc) } }
+        showLastKey(ClickerKeys.lastKeyDescription)
+        ClickerKeys.lastKeyListener = { desc -> runOnUiThread { showLastKey(desc) } }
+        OverlayService.setAppInFront(true)
+    }
+
+    /** Shows which button a clicker sends (the strip lets go of the keys while this screen is open). */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && event.keyCode != KeyEvent.KEYCODE_BACK) {
+            val device = event.device
+            ClickerKeys.report(event.keyCode, device, device?.isExternal == true)
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     // ---- actions ----------------------------------------------------------------------------
@@ -261,50 +270,16 @@ class MainActivity : Activity() {
 
     // ---- Bluetooth clicker --------------------------------------------------------------------
 
-    private lateinit var clickerStatus: TextView
-    private lateinit var clickerOnBtn: Button
     private lateinit var lastKeyText: TextView
 
     private fun buildClickerSection(col: LinearLayout) {
         col.addView(sectionLabel("Bluetooth clicker"))
-        clickerStatus = text("", 15f, textCol, bold = true).apply { setPadding(dp(4), 0, 0, dp(10)) }
-        col.addView(clickerStatus)
-
-        clickerOnBtn = button("Turn on clicker control", primary = true) {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        col.addView(clickerOnBtn, spaced(bottom = 10))
-
         col.addView(text(
-            "Setup (one time):\n" +
-                "1. Pair the clicker in your phone's Bluetooth settings.\n" +
-                "2. Tap Turn on clicker control → Installed apps → Teleprompter clicker → turn it on.\n" +
-                "3. If the switch is greyed out (\"Restricted setting\"): tap App info below → ⋮ (top right) → Allow restricted settings. Then go back to step 2.",
+            "Pair your clicker in your phone's Bluetooth settings. That's all: it works whenever the strip is on screen.\n" +
+                "Click: play / pause. Double-click: back 2 lines. Start recording with the camera's own button.\n" +
+                "If you press Back while the strip is open, the clicker pauses. Tap the text to use it again.",
             14f, muted,
         ).apply { setLineSpacing(dp(3).toFloat(), 1f); setPadding(dp(4), 0, 0, dp(10)) })
-        col.addView(button("App info", primary = false) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }, spaced(bottom = 16))
-
-        // Mode
-        val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        val prompterOnly = radio(
-            "Clicker controls the teleprompter",
-            "Click: play / pause. Double-click: back 2 lines.\nStart recording with the camera's own button.",
-        )
-        val syncCamera = radio(
-            "Clicker starts recording AND scrolling",
-            "One click starts the camera and the scrolling together. Click again to stop both. " +
-                "The countdown is recorded as a short lead-in you can trim.",
-        )
-        group.addView(prompterOnly); group.addView(syncCamera)
-        group.check(if (settings.clickerSyncCamera) syncCamera.id else prompterOnly.id)
-        group.setOnCheckedChangeListener { _, id ->
-            val sync = id == syncCamera.id
-            settings = settings.copy(clickerSyncCamera = sync)
-            PrompterSettings.edit(this) { putBoolean("clickerSyncCamera", sync) }
-        }
-        col.addView(group, spaced(bottom = 12))
 
         lastKeyText = text("", 14f, accent).apply {
             background = rounded(surface, dp(12))
@@ -313,42 +288,15 @@ class MainActivity : Activity() {
         col.addView(lastKeyText, spaced(bottom = 24))
     }
 
-    private fun radio(title: String, detail: String) = RadioButton(this).apply {
-        id = View.generateViewId()
-        val t = android.text.SpannableStringBuilder(title).apply {
-            setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, length, 0)
-            append("\n")
-            val start = length
-            append(detail)
-            setSpan(android.text.style.ForegroundColorSpan(muted), start, length, 0)
-            setSpan(android.text.style.RelativeSizeSpan(0.88f), start, length, 0)
-        }
-        text = t
-        setTextColor(textCol)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        buttonTintList = ColorStateList.valueOf(accent)
-        setPadding(dp(8), dp(8), 0, dp(8))
-    }
-
-    private fun refreshClicker() {
-        val on = ClickerService.isEnabled(this)
-        clickerStatus.text = if (on) "✓ Clicker control is on" else "Clicker control is off"
-        clickerStatus.setTextColor(if (on) accent else textCol)
-        clickerOnBtn.text = if (on) "Clicker settings" else "Turn on clicker control"
-        showLastKey(ClickerService.lastKeyDescription)
-    }
-
     private fun showLastKey(desc: String?) {
-        lastKeyText.text = when {
-            desc != null -> "Last button: $desc"
-            ClickerService.isEnabled(this) -> "Test it: press your clicker now. The button it sends will show here."
-            else -> "Turn on clicker control, then press your clicker to test it."
-        }
+        lastKeyText.text = if (desc != null) "Last button: $desc"
+        else "Test it: press your clicker now. The button it sends will show here."
     }
 
     override fun onPause() {
         super.onPause()
-        ClickerService.lastKeyListener = null
+        ClickerKeys.lastKeyListener = null
+        OverlayService.setAppInFront(false)
     }
 
     private fun slider(
