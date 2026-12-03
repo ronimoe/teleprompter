@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
@@ -24,6 +25,9 @@ import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import kotlin.math.roundToInt
 
 /**
@@ -49,6 +53,15 @@ class OverlayService : Service() {
         /** The running service, so the clicker service can drive the strip. */
         @Volatile var instance: OverlayService? = null
             private set
+
+        /** Our own app is in front (the user may be typing the script), so the strip lets go of the keys. */
+        @Volatile var appInFront = false
+            private set
+
+        fun setAppInFront(inFront: Boolean) {
+            appInFront = inFront
+            instance?.updateKeyFocus()
+        }
 
         fun send(ctx: Context, action: String) {
             val i = Intent(ctx, OverlayService::class.java).setAction(action)
@@ -80,11 +93,14 @@ class OverlayService : Service() {
                 if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
                 if (root == null) createOverlay() else reload()
                 root?.visibility = View.VISIBLE
+                keysReleased = false
+                updateKeyFocus()
             }
             ACTION_STOP -> stopSelf()
             ACTION_TOGGLE_VISIBLE -> root?.let {
                 if (it.visibility == View.VISIBLE) { prompter.stop(); it.visibility = View.GONE }
-                else it.visibility = View.VISIBLE
+                else { it.visibility = View.VISIBLE; keysReleased = false }
+                updateKeyFocus()
                 updateNotification()
             }
             ACTION_RELOAD -> if (root != null) reload()
@@ -98,6 +114,9 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            (backCallback as? OnBackInvokedCallback)?.let { root?.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(it) }
+        }
         root?.let { wm.removeView(it) }
         root = null
         isRunning = false
@@ -105,12 +124,43 @@ class OverlayService : Service() {
         super.onDestroy()
     }
 
-    // ---- Bluetooth clicker (called by ClickerService on the main thread) ---------------------
-
-    /** In "sync with camera" mode: whether we think the camera is currently recording. */
-    private var syncRecording = false
+    // ---- Bluetooth clicker -------------------------------------------------------------------
 
     fun isStripVisible() = root?.visibility == View.VISIBLE
+
+    private val clickerKeys = ClickerKeys(this)
+
+    /** The user pressed Back while the strip held the keys: let go until the strip is tapped. */
+    private var keysReleased = false
+
+    /**
+     * While the strip is open it takes key focus, so a Bluetooth clicker's presses come to it
+     * instead of the camera app, with no Accessibility service. It lets go when hidden, when
+     * our own app is in front (so the script can be typed), and after Back until the strip is
+     * tapped again.
+     */
+    fun updateKeyFocus() {
+        val r = root ?: return
+        val wantsKeys = r.visibility == View.VISIBLE && !keysReleased && !appInFront
+        val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            if (wantsKeys) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (params.flags != flags) {
+            params.flags = flags
+            wm.updateViewLayout(r, params)
+        }
+    }
+
+    private fun releaseKeys() {
+        if (keysReleased) return
+        keysReleased = true
+        updateKeyFocus()
+        Toast.makeText(this, "Clicker paused. Tap the text to use it again.", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Back arrives as an OnBackInvokedCallback on Android 13+ with predictive back. */
+    private val backCallback: Any? =
+        if (Build.VERSION.SDK_INT >= 33) OnBackInvokedCallback { releaseKeys() } else null
 
     fun clickerToggle() = prompter.toggle()
 
@@ -118,15 +168,6 @@ class OverlayService : Service() {
     fun clickerUndoAndRewind() {
         prompter.toggle()
         prompter.rewind()
-    }
-
-    /**
-     * The same press also starts/stops the camera recording, so follow the recording state
-     * rather than toggling (the strip may have auto-stopped at a [PAUSE] meanwhile).
-     */
-    fun clickerSyncRecording() {
-        syncRecording = !syncRecording
-        if (syncRecording) prompter.play() else prompter.stop()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -174,7 +215,24 @@ class OverlayService : Service() {
         }
 
         val bg = GradientDrawable().apply { cornerRadius = dp(18).toFloat() }
-        root = LinearLayout(this).apply {
+        root = object : LinearLayout(this) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (clickerKeys.onKey(event)) return true
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (event.action == KeyEvent.ACTION_UP) releaseKeys()
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN && keysReleased) {
+                    keysReleased = false
+                    updateKeyFocus()
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             background = bg
             addView(prompter, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -195,6 +253,11 @@ class OverlayService : Service() {
 
         applySettings(scriptChanged = true)
         wm.addView(root, params)
+        if (Build.VERSION.SDK_INT >= 33) {
+            root?.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback as OnBackInvokedCallback,
+            )
+        }
         position()
         isRunning = true
         instance = this
@@ -209,6 +272,7 @@ class OverlayService : Service() {
         applySettings(scriptChanged = settings.script != loadedScript)
         if (old.widthPercent != settings.widthPercent) position()
         else root?.let { wm.updateViewLayout(it, params) }
+        updateKeyFocus()
     }
 
     private fun applySettings(scriptChanged: Boolean) {

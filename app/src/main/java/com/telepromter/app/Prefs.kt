@@ -13,8 +13,6 @@ data class PrompterSettings(
     val countdown: Boolean,
     val offsetX: Int,
     val offsetY: Int,
-    /** true = clicker press also reaches the camera (starts/stops recording + scrolling together). */
-    val clickerSyncCamera: Boolean,
 ) {
     companion object {
         const val MIN_WPM = 60
@@ -46,7 +44,6 @@ data class PrompterSettings(
                 countdown = p.getBoolean("countdown", true),
                 offsetX = p.getInt("offsetX", 0),
                 offsetY = p.getInt("offsetY", 0),
-                clickerSyncCamera = p.getBoolean("clickerSyncCamera", false),
             )
         }
 
